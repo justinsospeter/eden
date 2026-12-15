@@ -1,0 +1,212 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@theme inline {
+  --color-paper: #ECEDE7;
+  --color-paper-soft: #E3E4DD;
+  --color-ink: #171717;
+  --color-ink-muted: #767672;
+  --color-editorial-ok: #4C9A4A;
+  --color-editorial-err: #D93829;
+  --font-display: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: var(--font-courier-prime), "Courier Prime", "Courier New", Courier, monospace;
+}
+
+:root {
+  --paper: #ECEDE7;
+  --paper-soft: #E3E4DD;
+  --ink: #171717;
+  --ink-muted: #767672;
+  --editorial-ok: #4C9A4A;
+  --editorial-err: #D93829;
+  --font-display-nr: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono-nr: var(--font-courier-prime), "Courier Prime", "Courier New", Courier, monospace;
+}
+
+html {
+  background-color: var(--paper);
+  color: var(--ink);
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-mono-nr);
+  overflow-x: hidden;
+  position: relative;
+}
+
+/* Subtle tactile warm paper grain overlay matching Chefy / NATUREAL */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 90;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.nr-container {
+  width: 100%;
+  max-width: 1440px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+@media (min-width: 768px) {
+  .nr-container {
+    padding-left: 44px;
+    padding-right: 44px;
+  }
+}
+
+.nr-h1 {
+  font-family: var(--font-display-nr);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.nr-h2 {
+  font-family: var(--font-display-nr);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: -0.015em;
+  line-height: 1.16;
+  color: var(--ink);
+}
+
+.nr-frame {
+  border: 1px solid var(--ink);
+  background-color: var(--paper-soft);
+}
+
+.nr-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9999px;
+  padding: 10px 24px;
+  font-family: var(--font-mono-nr);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, opacity 180ms ease;
+}
+
+.nr-pill-dot {
+  display: inline-block;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.nr-pill-outline {
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  background: transparent;
+}
+.nr-pill-outline:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.nr-pill-dark {
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+.nr-pill-dark:hover {
+  background: transparent;
+  color: var(--ink);
+}
+
+.nr-pill-light {
+  border: 1px solid var(--paper);
+  background: transparent;
+  color: var(--paper);
+}
+.nr-pill-light:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.nr-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(23, 23, 23, 0.35);
+  padding: 8px 0;
+  font-family: var(--font-mono-nr);
+  font-size: 12.5px;
+  color: var(--ink);
+  outline: none;
+  border-radius: 0;
+  transition: border-color 160ms ease;
+}
+
+.nr-input:focus {
+  border-bottom-color: var(--ink);
+}
+
+.nr-input::placeholder {
+  color: rgba(23, 23, 23, 0.4);
+}
+
+@keyframes nr-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.nr-spin-slow {
+  animation: nr-spin 22s linear infinite;
+}
+
+/* Monochrome architectural tint for Leaflet OpenStreetMap tiles */
+.eden-leaflet-map .leaflet-tile-pane {
+  filter: grayscale(88%) contrast(1.06) sepia(9%) brightness(1.02);
+}
+
+.eden-leaflet-map .leaflet-control-attribution {
+  background: rgba(236, 237, 231, 0.9) !important;
+  color: #171717 !important;
+  font-family: var(--font-mono-nr) !important;
+  font-size: 9.5px !important;
+}
+
+.eden-leaflet-map .leaflet-popup-content-wrapper,
+.eden-leaflet-map .leaflet-popup-tip {
+  background: #ECEDE7 !important;
+  color: #171717 !important;
+  border-radius: 0 !important;
+  border: 1px solid #171717;
+  box-shadow: none !important;
+  font-family: var(--font-mono-nr) !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
