@@ -2,12 +2,14 @@ import type {
   AmenityGroup,
   AmenityShowcaseImage,
   NearbyCategory,
+  PriceDisplayMode,
   PublishedSections,
   SeasonalRate,
   SpaceCategory,
   SpaceRoom,
   TravelTimeItem,
 } from "@/lib/data/property"
+import type { PromotionDiscountType } from "@/lib/pricing/currency"
 
 export type AdminPropertyRow = {
   id: string
@@ -23,7 +25,12 @@ export type AdminPropertyRow = {
   latitude: number
   longitude: number
   nightly_rate_usd: number
+  nightly_rate_tzs?: number | null
   cleaning_fee_usd: number
+  cleaning_fee_tzs?: number | null
+  price_display_mode?: PriceDisplayMode
+  usd_to_tzs_rate?: number
+  auto_convert_currency?: boolean
   direct_discount_pct: number
   weekly_discount_pct: number
   free_transfer_min_nights: number
@@ -124,6 +131,9 @@ export type InquiryRow = {
   check_out: string
   guests: number
   estimated_total_usd: number | null
+  promo_code?: string | null
+  promo_title?: string | null
+  discount_usd?: number | null
   message: string | null
   host_notes: string | null
   status: "new" | "replied" | "confirmed" | "declined"
@@ -168,7 +178,28 @@ export type RateOverrideRow = {
   start_date: string
   end_date: string
   nightly_rate_usd: number
+  nightly_rate_tzs?: number | null
   label: string
+}
+
+export type PromotionRow = {
+  id: string
+  property_id: string
+  kind: "offer" | "promo_code"
+  title: string
+  code: string | null
+  badge_text: string | null
+  discount_type: PromotionDiscountType
+  discount_value: number
+  min_nights: number
+  start_date: string | null
+  end_date: string | null
+  max_uses: number | null
+  uses_count: number
+  is_active: boolean
+  is_demo?: boolean
+  created_at: string
+  updated_at?: string
 }
 
 import type { AdminRole } from "@/lib/auth/roles"
@@ -198,5 +229,6 @@ export type AdminPayload = {
   inquiries: InquiryRow[]
   blockedDates: BlockedDateRow[]
   rateOverrides: RateOverrideRow[]
+  promotions: PromotionRow[]
   adminUsers: AdminUserRow[]
 }

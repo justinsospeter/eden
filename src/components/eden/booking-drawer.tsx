@@ -2,7 +2,14 @@
 
 import React, { useEffect, useMemo, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
-import type { EdenProperty } from "@/lib/data/property"
+import type { EdenProperty, PromotionItem } from "@/lib/data/property"
+import {
+  computePromotionDiscount,
+  formatActivePrice,
+  getBestAutomaticOffer,
+  getPromotionBadge,
+  resolveTzsAmount,
+} from "@/lib/pricing/currency"
 
 function addDays(base: Date, days: number): string {
   const d = new Date(base)
@@ -46,6 +53,10 @@ export function BookingDrawer({
   const [guestEmail, setGuestEmail] = useState("")
   const [guestPhone, setGuestPhone] = useState("")
   const [message, setMessage] = useState("")
+  const [promoInput, setPromoInput] = useState("")
+  const [appliedPromo, setAppliedPromo] = useState<PromotionItem | null>(null)
+  const [promoBusy, setPromoBusy] = useState(false)
+  const [promoFeedback, setPromoFeedback] = useState<{ msg: string; tone: "ok" | "err" } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submittedRef, setSubmittedRef] = useState<{
@@ -85,11 +96,14 @@ export function BookingDrawer({
     return property.blockedDates.filter((b) => b.endDate >= todayIso).slice(0, 4)
   }, [property.blockedDates, today])
 
+  const displayCurrency = property.priceDisplayMode
+
   const pricing = useMemo(() => {
     const validNights = Math.max(nights, property.minNights)
 
-    // Compute per-night accommodation honoring custom rate overrides
-    let accommodation = 0
+    // Compute per-night accommodation honoring custom rate overrides (USD & TZS)
+    let accommodationUsd = 0
+    let accommodationTzs = 0
     let usedOverride = false
     if (nights > 0 && checkIn) {
       const startDate = new Date(`${checkIn}T00:00:00Z`)
@@ -101,36 +115,149 @@ export function BookingDrawer({
           (r) => iso >= r.startDate && iso < r.endDate
         )
         if (override) {
-          accommodation += override.nightlyRateUsd
+          accommodationUsd += override.nightlyRateUsd
+          accommodationTzs += resolveTzsAmount(
+            override.nightlyRateUsd,
+            override.nightlyRateTzs,
+            property.usdToTzsRate,
+            property.autoConvertCurrency
+          )
           usedOverride = true
         } else {
-          accommodation += property.nightlyRateUsd
+          accommodationUsd += property.nightlyRateUsd
+          accommodationTzs += property.nightlyRateTzs
         }
       }
     } else {
-      accommodation = validNights * property.nightlyRateUsd
+      accommodationUsd = validNights * property.nightlyRateUsd
+      accommodationTzs = validNights * property.nightlyRateTzs
     }
 
-    const avgNightly = Math.round(accommodation / validNights)
-    const weeklyDiscount =
+    const avgNightlyUsd = Math.round(accommodationUsd / validNights)
+    const avgNightlyTzs = Math.round(accommodationTzs / validNights)
+
+    const weeklyDiscountUsd =
       validNights >= 7 && property.weeklyDiscountPct > 0
-        ? Math.round(accommodation * (property.weeklyDiscountPct / 100))
+        ? Math.round(accommodationUsd * (property.weeklyDiscountPct / 100))
         : 0
-    const directTotal = accommodation - weeklyDiscount + property.cleaningFeeUsd
-    const estimatedAirbnbFee = Math.round(
-      (accommodation - weeklyDiscount + property.cleaningFeeUsd) *
-        (property.directDiscountPct / 100)
+    const weeklyDiscountTzs =
+      validNights >= 7 && property.weeklyDiscountPct > 0
+        ? Math.round(accommodationTzs * (property.weeklyDiscountPct / 100))
+        : 0
+
+    // Automatic offer (percentage applies to full stay accommodation, fixed applies once per stay or per night -> stay total)
+    const autoOffer = getBestAutomaticOffer(
+      property.promotions,
+      accommodationUsd - weeklyDiscountUsd,
+      accommodationTzs - weeklyDiscountTzs,
+      property.usdToTzsRate,
+      { nights: validNights, checkIn }
     )
+    const offerDiscountUsd = autoOffer ? autoOffer.discountUsd : 0
+    const offerDiscountTzs = autoOffer ? autoOffer.discountTzs : 0
+
+    const afterOfferUsd = Math.max(0, accommodationUsd - weeklyDiscountUsd - offerDiscountUsd)
+    const afterOfferTzs = Math.max(0, accommodationTzs - weeklyDiscountTzs - offerDiscountTzs)
+
+    // Guest-applied promo code (validated for minNights)
+    const promoStillValid =
+      appliedPromo &&
+      validNights >= appliedPromo.minNights &&
+      (!appliedPromo.startDate || !checkIn || checkIn >= appliedPromo.startDate) &&
+      (!appliedPromo.endDate || !checkIn || checkIn <= appliedPromo.endDate)
+
+    const promoCalc = promoStillValid
+      ? computePromotionDiscount(appliedPromo, afterOfferUsd, afterOfferTzs, property.usdToTzsRate)
+      : null
+
+    const promoDiscountUsd = promoCalc ? promoCalc.discountUsd : 0
+    const promoDiscountTzs = promoCalc ? promoCalc.discountTzs : 0
+
+    const totalDiscountUsd = weeklyDiscountUsd + offerDiscountUsd + promoDiscountUsd
+    const totalDiscountTzs = weeklyDiscountTzs + offerDiscountTzs + promoDiscountTzs
+
+    const originalTotalUsd = accommodationUsd + property.cleaningFeeUsd
+    const originalTotalTzs = accommodationTzs + property.cleaningFeeTzs
+
+    const directTotalUsd = Math.max(0, originalTotalUsd - totalDiscountUsd)
+    const directTotalTzs = Math.max(0, originalTotalTzs - totalDiscountTzs)
+
+    const estimatedAirbnbFeeUsd = Math.round(
+      directTotalUsd * (property.directDiscountPct / 100)
+    )
+    const estimatedAirbnbFeeTzs = Math.round(
+      directTotalTzs * (property.directDiscountPct / 100)
+    )
+
     return {
       validNights,
-      avgNightly,
+      avgNightlyUsd,
+      avgNightlyTzs,
       usedOverride,
-      accommodation,
-      weeklyDiscount,
-      directTotal,
-      estimatedAirbnbFee,
+      accommodationUsd,
+      accommodationTzs,
+      weeklyDiscountUsd,
+      weeklyDiscountTzs,
+      autoOffer,
+      offerDiscountUsd,
+      offerDiscountTzs,
+      appliedPromo: promoStillValid ? appliedPromo : null,
+      promoDiscountUsd,
+      promoDiscountTzs,
+      totalDiscountUsd,
+      totalDiscountTzs,
+      originalTotalUsd,
+      originalTotalTzs,
+      directTotalUsd,
+      directTotalTzs,
+      estimatedAirbnbFeeUsd,
+      estimatedAirbnbFeeTzs,
     }
-  }, [nights, checkIn, property])
+  }, [nights, checkIn, property, appliedPromo])
+
+  const handleApplyPromo = async () => {
+    const code = promoInput.trim().toUpperCase()
+    if (!code) {
+      setPromoFeedback({ msg: "Enter a promo code first.", tone: "err" })
+      return
+    }
+    setPromoBusy(true)
+    setPromoFeedback(null)
+    try {
+      const res = await fetch("/api/promos/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code,
+          propertyId: property.id,
+          nights: pricing.validNights,
+          checkIn,
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.ok) {
+        setAppliedPromo(null)
+        setPromoFeedback({
+          msg: json.error || "That promo code isn't valid for these dates.",
+          tone: "err",
+        })
+      } else {
+        setAppliedPromo(json.promotion)
+        setPromoInput(json.promotion.code || code)
+        setPromoFeedback({
+          msg: `${json.promotion.code} applied — ${json.badge} (${json.promotion.title})`,
+          tone: "ok",
+        })
+      }
+    } catch {
+      setPromoFeedback({
+        msg: "We couldn't verify that promo code right now.",
+        tone: "err",
+      })
+    } finally {
+      setPromoBusy(false)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -161,7 +288,13 @@ export function BookingDrawer({
           checkIn,
           checkOut,
           guests,
-          estimatedTotalUsd: pricing.directTotal,
+          estimatedTotalUsd: pricing.directTotalUsd,
+          promoCode: pricing.appliedPromo?.code || undefined,
+          promoTitle:
+            pricing.appliedPromo?.title ||
+            pricing.autoOffer?.offer.title ||
+            undefined,
+          discountUsd: pricing.offerDiscountUsd + pricing.promoDiscountUsd,
           message: message.trim() || undefined,
         }),
       })
@@ -348,31 +481,123 @@ export function BookingDrawer({
                     </select>
                   </div>
 
-                  {/* Live Rate Breakdown */}
+                  {/* Promo Code Input */}
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] uppercase tracking-[0.06em] text-[#171717]/55">
+                      Promo Code (Optional)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Enter code (e.g. KARIBU10)"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                        className="nr-input uppercase tracking-[0.06em] flex-1"
+                      />
+                      {appliedPromo ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppliedPromo(null)
+                            setPromoInput("")
+                            setPromoFeedback(null)
+                          }}
+                          className="px-3 py-1.5 border border-[#171717]/50 text-[10px] uppercase hover:border-[#171717] cursor-pointer shrink-0"
+                        >
+                          Remove
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={promoBusy}
+                          onClick={handleApplyPromo}
+                          className="px-3.5 py-1.5 border border-[#171717] bg-[#171717] text-[#ECEDE7] text-[10px] uppercase hover:opacity-85 cursor-pointer disabled:opacity-45 shrink-0"
+                        >
+                          {promoBusy ? "..." : "Apply"}
+                        </button>
+                      )}
+                    </div>
+                    {promoFeedback && (
+                      <p
+                        className={`text-[10.5px] ${
+                          promoFeedback.tone === "ok" ? "text-[#4C9A4A] font-bold" : "text-[#D93829]"
+                        }`}
+                      >
+                        {promoFeedback.msg}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Live Rate Breakdown (Single Admin-Picked Currency + Visual Discounts) */}
                   <div className="border-t border-b border-[#171717] py-4 space-y-2.5 text-[12px]">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[#171717]/75">
-                        ${pricing.avgNightly} × {pricing.validNights} nights
+                        {formatActivePrice(pricing.avgNightlyUsd, pricing.avgNightlyTzs, displayCurrency)}{" "}
+                        × {pricing.validNights} nights
                         {pricing.usedOverride ? " (seasonal)" : ""}
                       </span>
-                      <span>${pricing.accommodation}</span>
+                      <span>
+                        {formatActivePrice(pricing.accommodationUsd, pricing.accommodationTzs, displayCurrency)}
+                      </span>
                     </div>
-                    {pricing.weeklyDiscount > 0 && (
-                      <div className="flex items-center justify-between text-[#4C9A4A]">
+                    {pricing.weeklyDiscountUsd > 0 && (
+                      <div className="flex items-center justify-between gap-2 text-[#4C9A4A]">
                         <span>Extended stay savings ({property.weeklyDiscountPct}%)</span>
-                        <span>−${pricing.weeklyDiscount}</span>
+                        <span>
+                          −{formatActivePrice(pricing.weeklyDiscountUsd, pricing.weeklyDiscountTzs, displayCurrency)}
+                        </span>
                       </div>
                     )}
-                    <div className="flex items-center justify-between">
+                    {pricing.autoOffer && (pricing.offerDiscountUsd > 0 || pricing.offerDiscountTzs > 0) && (
+                      <div className="flex items-center justify-between gap-2 text-[#4C9A4A]">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="px-1.5 py-0.5 bg-[#4C9A4A] text-[#ECEDE7] text-[8.5px] uppercase shrink-0">
+                            {pricing.autoOffer.badge}
+                          </span>
+                          <span className="truncate">{pricing.autoOffer.offer.title}</span>
+                        </span>
+                        <span className="shrink-0 font-bold">
+                          −{formatActivePrice(pricing.offerDiscountUsd, pricing.offerDiscountTzs, displayCurrency)}
+                        </span>
+                      </div>
+                    )}
+                    {pricing.appliedPromo && (pricing.promoDiscountUsd > 0 || pricing.promoDiscountTzs > 0) && (
+                      <div className="flex items-center justify-between gap-2 text-[#4C9A4A]">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="px-1.5 py-0.5 bg-[#171717] text-[#ECEDE7] text-[8.5px] uppercase shrink-0">
+                            {pricing.appliedPromo.code}
+                          </span>
+                          <span className="truncate">{getPromotionBadge(pricing.appliedPromo)}</span>
+                        </span>
+                        <span className="shrink-0 font-bold">
+                          −{formatActivePrice(pricing.promoDiscountUsd, pricing.promoDiscountTzs, displayCurrency)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[#171717]/75">Preparation &amp; linen fee</span>
-                      <span>${property.cleaningFeeUsd}</span>
+                      <span>
+                        {formatActivePrice(property.cleaningFeeUsd, property.cleaningFeeTzs, displayCurrency)}
+                      </span>
                     </div>
-                    <div className="flex items-center justify-between pt-2.5 border-t border-[#171717]/20 font-bold text-[13.5px]">
+                    <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#171717]/20 font-bold text-[13.5px]">
                       <span>Estimated Direct Total</span>
-                      <span>${pricing.directTotal} USD</span>
+                      <div className="flex items-baseline gap-2">
+                        {pricing.totalDiscountUsd > 0 && (
+                          <span className="text-[11px] font-normal text-[#171717]/40 line-through">
+                            {formatActivePrice(pricing.originalTotalUsd, pricing.originalTotalTzs, displayCurrency)}
+                          </span>
+                        )}
+                        <span>
+                          {formatActivePrice(pricing.directTotalUsd, pricing.directTotalTzs, displayCurrency)}{" "}
+                          {displayCurrency.toUpperCase()}
+                        </span>
+                      </div>
                     </div>
                     <p className="text-[10.5px] text-[#4C9A4A] pt-1">
-                      Saves approx. ${pricing.estimatedAirbnbFee} USD vs. Airbnb guest fees
+                      Saves approx.{" "}
+                      {formatActivePrice(pricing.estimatedAirbnbFeeUsd, pricing.estimatedAirbnbFeeTzs, displayCurrency)}{" "}
+                      vs. Airbnb guest fees
                       {property.freeTransferMinNights > 0 &&
                       pricing.validNights >= property.freeTransferMinNights
                         ? " · Includes complimentary airport transfer"

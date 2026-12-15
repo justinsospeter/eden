@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { getEdenProperty } from "@/lib/data/property"
+import { formatActivePrice } from "@/lib/pricing/currency"
 import { EdenExperience } from "@/components/eden/eden-experience"
 
 export const revalidate = 60
@@ -76,7 +77,7 @@ export default async function EdenHomePage() {
     },
     checkinTime: property.checkInTime,
     checkoutTime: property.checkOutTime,
-    priceRange: `$${property.nightlyRateUsd}/night`,
+    priceRange: `${formatActivePrice(property.nightlyRateUsd, property.nightlyRateTzs, property.priceDisplayMode)}/night`,
     aggregateRating: {
       "@type": "AggregateRating",
       ratingValue: property.rating,

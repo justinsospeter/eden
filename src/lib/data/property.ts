@@ -1,6 +1,15 @@
 import { cache } from "react"
 import { getSupabasePublicClient, isSupabaseConfigured } from "../supabase/server"
 import { isLiveMode } from "../config/app-mode"
+import {
+  DEFAULT_USD_TO_TZS_RATE,
+  resolveTzsAmount,
+  sanitizeExchangeRate,
+  type PriceDisplayMode,
+  type PromotionItem,
+} from "../pricing/currency"
+
+export type { PriceDisplayMode, PromotionItem }
 
 export type SpaceCategory =
   | "Exterior & Pool"
@@ -80,6 +89,8 @@ export type SeasonalRate = {
   months: string
   directNightlyUsd: number
   airbnbNightlyUsd: number
+  directNightlyTzs?: number | null
+  airbnbNightlyTzs?: number | null
   minNights: number
 }
 
@@ -97,6 +108,7 @@ export type RateOverrideRange = {
   startDate: string
   endDate: string
   nightlyRateUsd: number
+  nightlyRateTzs?: number | null
   label: string
 }
 
@@ -138,7 +150,12 @@ export type EdenProperty = {
   lat: number
   lng: number
   nightlyRateUsd: number
+  nightlyRateTzs: number
   cleaningFeeUsd: number
+  cleaningFeeTzs: number
+  priceDisplayMode: PriceDisplayMode
+  usdToTzsRate: number
+  autoConvertCurrency: boolean
   directDiscountPct: number
   weeklyDiscountPct: number
   freeTransferMinNights: number
@@ -196,6 +213,7 @@ export type EdenProperty = {
   publishedSections: PublishedSections
   blockedDates: BlockedDateRange[]
   rateOverrides: RateOverrideRange[]
+  promotions: PromotionItem[]
   supabaseConnected: boolean
 }
 
@@ -214,7 +232,12 @@ export const DEFAULT_EDEN_PROPERTY: EdenProperty = {
   lat: -6.7518,
   lng: 39.2794,
   nightlyRateUsd: 240,
+  nightlyRateTzs: 648000,
   cleaningFeeUsd: 45,
+  cleaningFeeTzs: 121500,
+  priceDisplayMode: "usd",
+  usdToTzsRate: DEFAULT_USD_TO_TZS_RATE,
+  autoConvertCurrency: true,
   directDiscountPct: 12,
   weeklyDiscountPct: 8,
   freeTransferMinNights: 5,
@@ -707,6 +730,7 @@ export const DEFAULT_EDEN_PROPERTY: EdenProperty = {
   publishedSections: DEFAULT_PUBLISHED_SECTIONS,
   blockedDates: [],
   rateOverrides: [],
+  promotions: [],
   supabaseConnected: false,
 }
 
@@ -752,14 +776,22 @@ export const getEdenProperty = cache(async (): Promise<EdenProperty> => {
 
     let rateOverridesQuery = supabase
       .from("rate_overrides")
-      .select("id, start_date, end_date, nightly_rate_usd, label")
+      .select("id, start_date, end_date, nightly_rate_usd, nightly_rate_tzs, label")
       .eq("property_id", prop.id)
       .order("start_date", { ascending: true })
+
+    let promotionsQuery = supabase
+      .from("promotions")
+      .select("*")
+      .eq("property_id", prop.id)
+      .eq("is_active", true)
+      .order("created_at", { ascending: false })
 
     if (liveOnly) {
       reviewsQuery = reviewsQuery.eq("is_demo", false)
       blockedQuery = blockedQuery.eq("is_demo", false)
       rateOverridesQuery = rateOverridesQuery.eq("is_demo", false)
+      promotionsQuery = promotionsQuery.eq("is_demo", false)
     }
 
     const [
@@ -768,6 +800,7 @@ export const getEdenProperty = cache(async (): Promise<EdenProperty> => {
       { data: reviewRows },
       { data: blockedRows },
       { data: rateOverrideRows },
+      { data: promotionRows },
     ] = await Promise.all([
       supabase
         .from("gallery_images")
@@ -782,7 +815,28 @@ export const getEdenProperty = cache(async (): Promise<EdenProperty> => {
       reviewsQuery,
       blockedQuery,
       rateOverridesQuery,
+      promotionsQuery,
     ])
+
+    const usdToTzsRate = sanitizeExchangeRate(prop.usd_to_tzs_rate)
+    const autoConvertCurrency =
+      prop.auto_convert_currency != null ? Boolean(prop.auto_convert_currency) : true
+    const priceDisplayMode: PriceDisplayMode =
+      prop.price_display_mode === "tzs" ? "tzs" : "usd"
+    const nightlyRateUsd = Number(prop.nightly_rate_usd)
+    const cleaningFeeUsd = Number(prop.cleaning_fee_usd)
+    const nightlyRateTzs = resolveTzsAmount(
+      nightlyRateUsd,
+      prop.nightly_rate_tzs,
+      usdToTzsRate,
+      autoConvertCurrency
+    )
+    const cleaningFeeTzs = resolveTzsAmount(
+      cleaningFeeUsd,
+      prop.cleaning_fee_tzs,
+      usdToTzsRate,
+      autoConvertCurrency
+    )
 
     return {
       ...DEFAULT_EDEN_PROPERTY,
@@ -798,8 +852,13 @@ export const getEdenProperty = cache(async (): Promise<EdenProperty> => {
       country: String(prop.country),
       lat: Number(prop.latitude),
       lng: Number(prop.longitude),
-      nightlyRateUsd: Number(prop.nightly_rate_usd),
-      cleaningFeeUsd: Number(prop.cleaning_fee_usd),
+      nightlyRateUsd,
+      nightlyRateTzs,
+      cleaningFeeUsd,
+      cleaningFeeTzs,
+      priceDisplayMode,
+      usdToTzsRate,
+      autoConvertCurrency,
       directDiscountPct: Number(prop.direct_discount_pct),
       weeklyDiscountPct:
         prop.weekly_discount_pct != null
@@ -945,7 +1004,27 @@ export const getEdenProperty = cache(async (): Promise<EdenProperty> => {
         startDate: String(ro.start_date),
         endDate: String(ro.end_date),
         nightlyRateUsd: Number(ro.nightly_rate_usd),
+        nightlyRateTzs:
+          ro.nightly_rate_tzs != null ? Number(ro.nightly_rate_tzs) : null,
         label: String(ro.label),
+      })),
+      promotions: (promotionRows || []).map((pm: Record<string, unknown>) => ({
+        id: String(pm.id),
+        kind: pm.kind === "promo_code" ? "promo_code" : "offer",
+        title: String(pm.title),
+        code: pm.code ? String(pm.code) : null,
+        badgeText: pm.badge_text ? String(pm.badge_text) : null,
+        discountType:
+          pm.discount_type === "fixed_usd" || pm.discount_type === "fixed_tzs"
+            ? pm.discount_type
+            : "percentage",
+        discountValue: Number(pm.discount_value),
+        minNights: Number(pm.min_nights || 1),
+        startDate: pm.start_date ? String(pm.start_date) : null,
+        endDate: pm.end_date ? String(pm.end_date) : null,
+        maxUses: pm.max_uses != null ? Number(pm.max_uses) : null,
+        usesCount: Number(pm.uses_count || 0),
+        isActive: Boolean(pm.is_active),
       })),
       supabaseConnected: true,
     }

@@ -14,6 +14,9 @@ export async function POST(request: Request) {
     const checkOut = String(body.checkOut || "").trim()
     const guests = Number(body.guests || 2)
     const estimatedTotalUsd = Number(body.estimatedTotalUsd || 0) || null
+    const promoCode = body.promoCode ? String(body.promoCode).trim().toUpperCase().slice(0, 40) : null
+    const promoTitle = body.promoTitle ? String(body.promoTitle).trim().slice(0, 120) : null
+    const discountUsd = Math.max(0, Math.round(Number(body.discountUsd || 0)))
     const message = body.message ? String(body.message).trim().slice(0, 1500) : null
     const propertySlug = String(body.propertySlug || "eden-masaki").trim()
 
@@ -85,6 +88,9 @@ export async function POST(request: Request) {
             check_out: checkOut,
             guests: Math.min(Math.max(1, guests), 16),
             estimated_total_usd: estimatedTotalUsd,
+            promo_code: promoCode,
+            promo_title: promoTitle,
+            discount_usd: discountUsd,
             message,
             is_demo: false,
           })

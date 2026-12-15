@@ -10,6 +10,13 @@ import type {
   NearbyCategory,
   SpaceCategory,
 } from "@/lib/data/property"
+import {
+  computePromotionDiscount,
+  formatActivePrice,
+  getBestAutomaticOffer,
+  resolveTzsAmount,
+  usdToTzs,
+} from "@/lib/pricing/currency"
 import { CircularStamp, EditorialAccordion, PillButton } from "./editorial-ui"
 import { BookingDrawer } from "./booking-drawer"
 
@@ -205,6 +212,49 @@ export function EdenExperience({ property }: { property: EdenProperty }) {
     [property.nearby, selectedPlaceId]
   )
 
+  const displayCurrency = property.priceDisplayMode
+  const activeOffer = useMemo(
+    () =>
+      getBestAutomaticOffer(
+        property.promotions,
+        property.nightlyRateUsd,
+        property.nightlyRateTzs,
+        property.usdToTzsRate,
+        { forDisplayBanner: true }
+      ),
+    [
+      property.promotions,
+      property.nightlyRateUsd,
+      property.nightlyRateTzs,
+      property.usdToTzsRate,
+    ]
+  )
+  const hasPromoCodes = useMemo(
+    () => property.promotions.some((p) => p.kind === "promo_code" && p.isActive),
+    [property.promotions]
+  )
+
+  const baseNightlyFormatted = formatActivePrice(
+    property.nightlyRateUsd,
+    property.nightlyRateTzs,
+    displayCurrency
+  )
+  const effectiveNightlyFormatted = activeOffer
+    ? formatActivePrice(activeOffer.finalUsd, activeOffer.finalTzs, displayCurrency)
+    : baseNightlyFormatted
+  const effectiveNightlyCompact = activeOffer
+    ? formatActivePrice(activeOffer.finalUsd, activeOffer.finalTzs, displayCurrency, {
+        compactTzs: true,
+      })
+    : formatActivePrice(property.nightlyRateUsd, property.nightlyRateTzs, displayCurrency, {
+        compactTzs: true,
+      })
+  const cleaningFeeFormatted = formatActivePrice(
+    property.cleaningFeeUsd,
+    property.cleaningFeeTzs,
+    displayCurrency
+  )
+
   return (
     <div className="min-h-dvh lg:h-dvh lg:overflow-hidden flex flex-col bg-[#ECEDE7] text-[#171717]">
       {/* =====================================================================
@@ -231,11 +281,27 @@ export function EdenExperience({ property }: { property: EdenProperty }) {
             </button>
           </div>
 
-          {/* Right: Rate + Airbnb + Reserve */}
-          <div className="flex items-center justify-end gap-4 font-mono text-[11px]">
-            <span className="hidden sm:inline text-[#171717]/65">
-              ${property.nightlyRateUsd}/night
-            </span>
+          {/* Right: Rate (with visual offer discount) + Airbnb + Reserve */}
+          <div className="flex items-center justify-end gap-3 sm:gap-4 font-mono text-[11px]">
+            <div className="hidden sm:flex items-center gap-1.5">
+              {activeOffer ? (
+                <>
+                  <span className="px-1.5 py-0.5 bg-[#4C9A4A] text-[#ECEDE7] text-[8.5px] uppercase tracking-[0.06em]">
+                    {activeOffer.badge}
+                  </span>
+                  <span className="text-[#171717]/40 line-through text-[10px]">
+                    {baseNightlyFormatted}
+                  </span>
+                  <span className="text-[#171717] font-bold">
+                    {effectiveNightlyFormatted}/nt
+                  </span>
+                </>
+              ) : (
+                <span className="text-[#171717]/65">
+                  {baseNightlyFormatted}/night
+                </span>
+              )}
+            </div>
             <a
               href={property.airbnbUrl}
               target="_blank"
@@ -297,7 +363,9 @@ export function EdenExperience({ property }: { property: EdenProperty }) {
           </div>
 
           <span className="hidden xl:inline text-[10px] uppercase tracking-[0.08em] text-[#4C9A4A] shrink-0">
-            Save {property.directDiscountPct}% booking direct
+            {activeOffer
+              ? `${activeOffer.badge} · ${activeOffer.offer.title}`
+              : `Save ${property.directDiscountPct}% booking direct`}
           </span>
         </div>
       </nav>
@@ -385,17 +453,30 @@ export function EdenExperience({ property }: { property: EdenProperty }) {
                     </button>
                   </div>
 
-                  <div className="space-y-3.5 max-w-[340px] sm:max-w-[350px]">
-                    <p className="font-mono text-[11px] sm:text-[11.5px] leading-[1.58] text-[#171717]/80">
+                  <div className="space-y-2.5 max-w-[340px] sm:max-w-[355px]">
+                    <p className="font-mono text-[11px] sm:text-[11.5px] leading-[1.52] text-[#171717]/80">
                       {property.homeIntro}
                     </p>
+                    {activeOffer && (
+                      <div className="inline-flex flex-wrap items-center justify-center gap-1.5 border border-[#4C9A4A] bg-[#4C9A4A]/8 px-2.5 py-1 font-mono text-[10px]">
+                        <span className="px-1.5 py-0.5 bg-[#4C9A4A] text-[#ECEDE7] text-[8.5px] font-bold uppercase tracking-[0.06em]">
+                          {activeOffer.badge}
+                        </span>
+                        <span className="line-through text-[#171717]/45">
+                          {baseNightlyFormatted}
+                        </span>
+                        <span className="font-bold text-[#171717]">
+                          {effectiveNightlyFormatted}/nt
+                        </span>
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       <PillButton
                         variant="dark"
                         onClick={() => setBookingOpen(true)}
                         className="!px-3.5 sm:!px-4 !py-2 !text-[9.5px] sm:!text-[10px]"
                       >
-                        BOOK DIRECT · ${property.nightlyRateUsd}/NT
+                        BOOK DIRECT · {effectiveNightlyCompact}/NT
                       </PillButton>
                       {(sec.overview || sec.host) && (
                         <PillButton
@@ -969,43 +1050,92 @@ export function EdenExperience({ property }: { property: EdenProperty }) {
               <section className="nr-container h-full py-5 lg:py-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch font-mono">
                 {/* Left: Seasonal Rates + House Rules */}
                 <div className="lg:col-span-6 flex flex-col justify-between gap-4">
-                  <div className="space-y-3">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <h2 className="nr-h2 text-[22px]">DIRECT RATES</h2>
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="nr-h2 text-[22px]">DIRECT RATES</h2>
+                        {activeOffer && (
+                          <span className="px-2 py-0.5 bg-[#4C9A4A] text-[#ECEDE7] text-[9px] uppercase tracking-[0.06em]">
+                            {activeOffer.badge} · {activeOffer.offer.title}
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => setBookingOpen(true)}
                         className="text-[10.5px] uppercase tracking-[0.06em] underline cursor-pointer"
                       >
-                        Calculate Stay →
+                        {hasPromoCodes ? "Calculate & Apply Code →" : "Calculate Stay →"}
                       </button>
                     </div>
                     <div className="border-t border-[#171717]">
-                      <div className="grid grid-cols-4 py-2 border-b border-[#171717] text-[9.5px] uppercase tracking-[0.08em] text-[#171717]/55">
+                      <div className="grid grid-cols-4 py-1.5 border-b border-[#171717] text-[9.5px] uppercase tracking-[0.08em] text-[#171717]/55">
                         <span className="col-span-2">Season</span>
-                        <span>Direct</span>
+                        <span>Direct ({displayCurrency.toUpperCase()})</span>
                         <span>Airbnb Est.</span>
                       </div>
-                      {property.seasonalRates.map((rate) => (
-                        <div
-                          key={rate.season}
-                          className="grid grid-cols-4 py-2.5 border-b border-[#171717]/20 items-center text-[11.5px]"
-                        >
-                          <div className="col-span-2 pr-2">
-                            <p className="font-bold">{rate.season}</p>
-                            <p className="text-[10px] text-[#171717]/55">
-                              {rate.months} · Min {rate.minNights} nt
-                            </p>
+                      {property.seasonalRates.map((rate) => {
+                        const directTzs = resolveTzsAmount(
+                          rate.directNightlyUsd,
+                          rate.directNightlyTzs,
+                          property.usdToTzsRate,
+                          property.autoConvertCurrency
+                        )
+                        const airbnbTzs = resolveTzsAmount(
+                          rate.airbnbNightlyUsd,
+                          rate.airbnbNightlyTzs,
+                          property.usdToTzsRate,
+                          property.autoConvertCurrency
+                        )
+                        const offerCalc = activeOffer
+                          ? computePromotionDiscount(
+                              activeOffer.offer,
+                              rate.directNightlyUsd,
+                              directTzs,
+                              property.usdToTzsRate
+                            )
+                          : null
+                        return (
+                          <div
+                            key={rate.season}
+                            className="grid grid-cols-4 py-2 border-b border-[#171717]/20 items-center text-[11px] sm:text-[11.5px]"
+                          >
+                            <div className="col-span-2 pr-2">
+                              <p className="font-bold">{rate.season}</p>
+                              <p className="text-[9.5px] text-[#171717]/55">
+                                {rate.months} · Min {rate.minNights} nt
+                              </p>
+                            </div>
+                            <div className="pr-1">
+                              {offerCalc && (offerCalc.discountUsd > 0 || offerCalc.discountTzs > 0) ? (
+                                <div className="flex flex-col leading-tight">
+                                  <span className="text-[9.5px] text-[#171717]/40 line-through">
+                                    {formatActivePrice(rate.directNightlyUsd, directTzs, displayCurrency, { compactTzs: true })}
+                                  </span>
+                                  <span className="font-bold text-[#4C9A4A]">
+                                    {formatActivePrice(offerCalc.finalUsd, offerCalc.finalTzs, displayCurrency, { compactTzs: true })}/nt
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="font-bold">
+                                  {formatActivePrice(rate.directNightlyUsd, directTzs, displayCurrency, { compactTzs: true })}/nt
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[#171717]/45 line-through text-[10.5px]">
+                              {formatActivePrice(
+                                rate.airbnbNightlyUsd,
+                                airbnbTzs || usdToTzs(rate.airbnbNightlyUsd, property.usdToTzsRate),
+                                displayCurrency,
+                                { compactTzs: true }
+                              )}/nt
+                            </span>
                           </div>
-                          <span className="font-bold">${rate.directNightlyUsd}/nt</span>
-                          <span className="text-[#171717]/45 line-through">
-                            ${rate.airbnbNightlyUsd}/nt
-                          </span>
-                        </div>
-                      ))}
+                        )
+                      })}
                     </div>
-                    <p className="text-[10.5px] text-[#4C9A4A]">
-                      Cleaning fee ${property.cleaningFeeUsd} once · {property.weeklyDiscountPct}% off 7+ nights
+                    <p className="text-[10px] text-[#4C9A4A]">
+                      Cleaning fee {cleaningFeeFormatted} once · {property.weeklyDiscountPct}% off 7+ nights
                       {property.freeTransferMinNights > 0
                         ? ` · Free airport transfer on ${property.freeTransferMinNights}+ nights.`
                         : "."}

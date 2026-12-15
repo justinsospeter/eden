@@ -23,6 +23,7 @@ import {
 import { CmsStudio } from "./cms-studio"
 import { VisitorAnalyticsPanel } from "./visitor-analytics-panel"
 import { TeamRolesPanel } from "./team-roles-panel"
+import { PromotionsPanel } from "./promotions-panel"
 
 const OPS_NAV: { id: AdminSectionId; label: string }[] = [
   { id: "overview", label: "Dashboard" },
@@ -30,6 +31,7 @@ const OPS_NAV: { id: AdminSectionId; label: string }[] = [
   { id: "bookings", label: "Bookings" },
   { id: "inquiries", label: "Inquiries Inbox" },
   { id: "calendar", label: "Availability & Rates" },
+  { id: "promotions", label: "Offers & Promos" },
   { id: "reviews", label: "Reviews & Scores" },
 ]
 
@@ -187,7 +189,39 @@ export function AdminShell({
   }
 
   const newInquiryCount = data.inquiries.filter((i) => i.status === "new").length
+  const activePromoCount = (data.promotions || []).filter((p) => p.is_active).length
   const canPublishCache = canManageCms(data.role) || canManageOperations(data.role)
+  const activeCurrency: "usd" | "tzs" =
+    data.property.price_display_mode === "tzs" ? "tzs" : "usd"
+  const [switchingCurrency, setSwitchingCurrency] = useState(false)
+
+  const handleQuickCurrencySwitch = async (next: "usd" | "tzs") => {
+    if (next === activeCurrency || switchingCurrency) return
+    setSwitchingCurrency(true)
+    try {
+      const res = await fetch("/api/admin/property", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: data.property.id,
+          patch: { price_display_mode: next },
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.ok) {
+        notify(json.error || "We couldn't switch the display currency right now.", "err")
+      } else {
+        notify(
+          next === "tzs"
+            ? "Live site currency switched to TZS (TSh)."
+            : "Live site currency switched to USD ($)."
+        )
+        await reloadAll()
+      }
+    } finally {
+      setSwitchingCurrency(false)
+    }
+  }
 
   const renderSidebarContent = () => (
     <div className="space-y-5 font-mono">
@@ -216,6 +250,15 @@ export function AdminShell({
                   }`}
                 >
                   {newInquiryCount}
+                </span>
+              )}
+              {item.id === "promotions" && activePromoCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 text-[9px] ${
+                    active ? "bg-[#4C9A4A] text-[#ECEDE7]" : "bg-[#4C9A4A]/15 text-[#4C9A4A]"
+                  }`}
+                >
+                  {activePromoCount}
                 </span>
               )}
             </button>
@@ -345,6 +388,38 @@ export function AdminShell({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2.5 text-[9.5px] sm:text-[10px] uppercase tracking-[0.05em] shrink-0">
+          {canPublishCache && (
+            <div
+              role="group"
+              aria-label="Live site display currency"
+              className="inline-flex items-center border border-[#171717] bg-[#ECEDE7] text-[9px] sm:text-[9.5px]"
+            >
+              <button
+                type="button"
+                disabled={switchingCurrency}
+                onClick={() => handleQuickCurrencySwitch("usd")}
+                className={`px-2 py-1 transition-colors cursor-pointer ${
+                  activeCurrency === "usd"
+                    ? "bg-[#171717] text-[#ECEDE7] font-bold"
+                    : "text-[#171717]/65 hover:text-[#171717]"
+                }`}
+              >
+                USD
+              </button>
+              <button
+                type="button"
+                disabled={switchingCurrency}
+                onClick={() => handleQuickCurrencySwitch("tzs")}
+                className={`px-2 py-1 border-l border-[#171717] transition-colors cursor-pointer ${
+                  activeCurrency === "tzs"
+                    ? "bg-[#171717] text-[#ECEDE7] font-bold"
+                    : "text-[#171717]/65 hover:text-[#171717]"
+                }`}
+              >
+                TZS
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={reloadAll}
@@ -457,6 +532,9 @@ export function AdminShell({
           )}
           {activeTab === "calendar" && canAccessSection(data.role, "calendar") && (
             <CalendarPanel data={data} onReload={reloadAll} notify={notify} />
+          )}
+          {activeTab === "promotions" && canAccessSection(data.role, "promotions") && (
+            <PromotionsPanel data={data} onReload={reloadAll} notify={notify} />
           )}
           {activeTab === "reviews" && canAccessSection(data.role, "reviews") && (
             <ReviewsPanel data={data} onReload={reloadAll} notify={notify} />

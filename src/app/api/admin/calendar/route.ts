@@ -25,6 +25,10 @@ export async function POST(request: Request) {
 
     if (type === "rate_override") {
       const rate = Number(body.nightly_rate_usd || 0)
+      const rateTzs =
+        body.nightly_rate_tzs != null && body.nightly_rate_tzs !== ""
+          ? Math.max(0, Math.round(Number(body.nightly_rate_tzs)))
+          : null
       const label = String(body.label || "Seasonal Rate").trim()
       if (rate <= 0) {
         return NextResponse.json({ ok: false, error: "Please enter a nightly rate greater than zero." }, { status: 400 })
@@ -36,6 +40,7 @@ export async function POST(request: Request) {
           start_date: startDate,
           end_date: endDate,
           nightly_rate_usd: rate,
+          nightly_rate_tzs: rateTzs,
           label,
           is_demo: false,
         })

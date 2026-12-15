@@ -7,6 +7,13 @@ import type {
   SpaceCategory,
 } from "@/lib/data/property"
 import { DEFAULT_PUBLISHED_SECTIONS } from "@/lib/data/property"
+import {
+  resolveTzsAmount,
+  sanitizeExchangeRate,
+  tzsToUsd,
+  usdToTzs,
+  type PriceDisplayMode,
+} from "@/lib/pricing/currency"
 import type { AdminPayload, AdminPropertyRow, GalleryRow, NearbyRow } from "./types"
 import { MediaUploadInput } from "./media-input"
 
@@ -183,7 +190,25 @@ export function CmsStudio({
                     latitude: Number(draft.latitude),
                     longitude: Number(draft.longitude),
                     nightly_rate_usd: Number(draft.nightly_rate_usd),
+                    nightly_rate_tzs:
+                      draft.auto_convert_currency !== false
+                        ? usdToTzs(draft.nightly_rate_usd, sanitizeExchangeRate(draft.usd_to_tzs_rate))
+                        : resolveTzsAmount(
+                            draft.nightly_rate_usd,
+                            draft.nightly_rate_tzs,
+                            sanitizeExchangeRate(draft.usd_to_tzs_rate),
+                            false
+                          ),
                     cleaning_fee_usd: Number(draft.cleaning_fee_usd),
+                    cleaning_fee_tzs:
+                      draft.auto_convert_currency !== false
+                        ? usdToTzs(draft.cleaning_fee_usd, sanitizeExchangeRate(draft.usd_to_tzs_rate))
+                        : resolveTzsAmount(
+                            draft.cleaning_fee_usd,
+                            draft.cleaning_fee_tzs,
+                            sanitizeExchangeRate(draft.usd_to_tzs_rate),
+                            false
+                          ),
                     direct_discount_pct: Number(draft.direct_discount_pct),
                     weekly_discount_pct: Number(draft.weekly_discount_pct),
                     free_transfer_min_nights: Number(draft.free_transfer_min_nights),
@@ -1560,11 +1585,24 @@ export function CmsStudio({
           <button
             type="button"
             disabled={saving}
-            onClick={() =>
+            onClick={() => {
+              const safeRate = sanitizeExchangeRate(draft.usd_to_tzs_rate)
+              const autoConv = draft.auto_convert_currency !== false
+              const displayMode: PriceDisplayMode =
+                draft.price_display_mode === "tzs" ? "tzs" : "usd"
               savePropertyPatch(
                 {
+                  price_display_mode: displayMode,
+                  usd_to_tzs_rate: safeRate,
+                  auto_convert_currency: autoConv,
                   nightly_rate_usd: Number(draft.nightly_rate_usd),
+                  nightly_rate_tzs: autoConv
+                    ? usdToTzs(draft.nightly_rate_usd, safeRate)
+                    : resolveTzsAmount(draft.nightly_rate_usd, draft.nightly_rate_tzs, safeRate, false),
                   cleaning_fee_usd: Number(draft.cleaning_fee_usd),
+                  cleaning_fee_tzs: autoConv
+                    ? usdToTzs(draft.cleaning_fee_usd, safeRate)
+                    : resolveTzsAmount(draft.cleaning_fee_usd, draft.cleaning_fee_tzs, safeRate, false),
                   min_nights: Number(draft.min_nights),
                   direct_discount_pct: Number(draft.direct_discount_pct),
                   weekly_discount_pct: Number(draft.weekly_discount_pct),
@@ -1573,9 +1611,9 @@ export function CmsStudio({
                   house_rules: draft.house_rules,
                   faqs: draft.faqs,
                 },
-                "Rates, Rules & FAQs"
+                "Rates, Currency, Rules & FAQs"
               )
-            }
+            }}
             className="nr-pill nr-pill-dark !py-2 !px-5 !text-[10px] cursor-pointer"
           >
             <span className="nr-pill-dot" />
@@ -1584,74 +1622,232 @@ export function CmsStudio({
         </div>
       </div>
 
-      {/* Base Pricing & Fees */}
-      <div className="border border-[#171717] p-4 sm:p-5 bg-[#E5E6DF] space-y-3">
-        <h3 className="nr-h2 text-[15px]">BASE NIGHTLY RATE &amp; DIRECT BOOKING FEES</h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-[11px]">
-          <div>
-            <label className="block text-[9.5px] uppercase text-[#171717]/60">Base Nightly ($)</label>
-            <input
-              type="number"
-              min={1}
-              value={draft.nightly_rate_usd}
-              onChange={(e) => setDraft({ ...draft, nightly_rate_usd: Number(e.target.value) })}
-              className="nr-input font-bold"
-            />
+      {/* Base Pricing, Currency Switch & Conversion */}
+      {(() => {
+        const safeRate = sanitizeExchangeRate(draft.usd_to_tzs_rate)
+        const autoConv = draft.auto_convert_currency !== false
+        const displayMode: PriceDisplayMode =
+          draft.price_display_mode === "tzs" ? "tzs" : "usd"
+        const nightlyTzs = resolveTzsAmount(
+          draft.nightly_rate_usd,
+          draft.nightly_rate_tzs,
+          safeRate,
+          autoConv
+        )
+        const cleaningTzs = resolveTzsAmount(
+          draft.cleaning_fee_usd,
+          draft.cleaning_fee_tzs,
+          safeRate,
+          autoConv
+        )
+        return (
+          <div className="border border-[#171717] p-4 sm:p-5 bg-[#E5E6DF] space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="nr-h2 text-[15px]">BASE NIGHTLY RATE, CURRENCY &amp; FEES</h3>
+              <div className="inline-flex border border-[#171717] bg-[#ECEDE7] text-[9.5px] uppercase">
+                <button
+                  type="button"
+                  onClick={() => setDraft({ ...draft, price_display_mode: "usd" })}
+                  className={`px-3 py-1 cursor-pointer ${
+                    displayMode === "usd"
+                      ? "bg-[#171717] text-[#ECEDE7] font-bold"
+                      : "text-[#171717]/65"
+                  }`}
+                >
+                  Show USD ($)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDraft({ ...draft, price_display_mode: "tzs" })}
+                  className={`px-3 py-1 border-l border-[#171717] cursor-pointer ${
+                    displayMode === "tzs"
+                      ? "bg-[#171717] text-[#ECEDE7] font-bold"
+                      : "text-[#171717]/65"
+                  }`}
+                >
+                  Show TZS (TSh)
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#ECEDE7] border border-[#171717]/25 px-3 py-2 text-[10.5px]">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoConv}
+                  onChange={(e) => {
+                    const nextAuto = e.target.checked
+                    setDraft({
+                      ...draft,
+                      auto_convert_currency: nextAuto,
+                      ...(nextAuto
+                        ? {
+                            nightly_rate_tzs: usdToTzs(draft.nightly_rate_usd, safeRate),
+                            cleaning_fee_tzs: usdToTzs(draft.cleaning_fee_usd, safeRate),
+                          }
+                        : {
+                            nightly_rate_tzs: nightlyTzs,
+                            cleaning_fee_tzs: cleaningTzs,
+                          }),
+                    })
+                  }}
+                  className="accent-[#171717]"
+                />
+                <span className="font-bold">
+                  Auto-Convert USD ↔ TZS ({autoConv ? "Auto" : "Custom per Currency"})
+                </span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[9.5px] uppercase text-[#171717]/60">1 USD =</span>
+                <input
+                  type="number"
+                  min={100}
+                  step={10}
+                  value={draft.usd_to_tzs_rate ?? safeRate}
+                  onChange={(e) => {
+                    const nextRate = Number(e.target.value)
+                    setDraft({
+                      ...draft,
+                      usd_to_tzs_rate: nextRate,
+                      ...(autoConv && nextRate > 0
+                        ? {
+                            nightly_rate_tzs: usdToTzs(draft.nightly_rate_usd, nextRate),
+                            cleaning_fee_tzs: usdToTzs(draft.cleaning_fee_usd, nextRate),
+                          }
+                        : {}),
+                    })
+                  }}
+                  className="w-24 border-b border-[#171717] bg-transparent px-1 py-0.5 text-[11px] font-bold text-center focus:outline-none"
+                />
+                <span className="text-[9.5px] uppercase text-[#171717]/60">TZS</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
+              <div>
+                <label className="block text-[9.5px] uppercase text-[#171717]/60">Base Nightly ($)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={draft.nightly_rate_usd}
+                  onChange={(e) => {
+                    const usd = Number(e.target.value)
+                    setDraft({
+                      ...draft,
+                      nightly_rate_usd: usd,
+                      ...(autoConv ? { nightly_rate_tzs: usdToTzs(usd, safeRate) } : {}),
+                    })
+                  }}
+                  className="nr-input font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[9.5px] uppercase text-[#171717]/60">
+                  Base Nightly (TSh) {autoConv ? "· Auto" : "· Custom"}
+                </label>
+                <input
+                  type="number"
+                  min={1000}
+                  step={1000}
+                  value={nightlyTzs}
+                  onChange={(e) => {
+                    const tzs = Number(e.target.value)
+                    setDraft({
+                      ...draft,
+                      nightly_rate_tzs: tzs,
+                      ...(autoConv ? { nightly_rate_usd: tzsToUsd(tzs, safeRate) } : {}),
+                    })
+                  }}
+                  className="nr-input font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[9.5px] uppercase text-[#171717]/60">Cleaning Fee ($)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draft.cleaning_fee_usd}
+                  onChange={(e) => {
+                    const usd = Number(e.target.value)
+                    setDraft({
+                      ...draft,
+                      cleaning_fee_usd: usd,
+                      ...(autoConv ? { cleaning_fee_tzs: usdToTzs(usd, safeRate) } : {}),
+                    })
+                  }}
+                  className="nr-input"
+                />
+              </div>
+              <div>
+                <label className="block text-[9.5px] uppercase text-[#171717]/60">
+                  Cleaning Fee (TSh) {autoConv ? "· Auto" : "· Custom"}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={500}
+                  value={cleaningTzs}
+                  onChange={(e) => {
+                    const tzs = Number(e.target.value)
+                    setDraft({
+                      ...draft,
+                      cleaning_fee_tzs: tzs,
+                      ...(autoConv ? { cleaning_fee_usd: tzsToUsd(tzs, safeRate) } : {}),
+                    })
+                  }}
+                  className="nr-input"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
+              <div>
+                <label className="block text-[9.5px] uppercase text-[#171717]/60">Min Nights</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={draft.min_nights}
+                  onChange={(e) => setDraft({ ...draft, min_nights: Number(e.target.value) })}
+                  className="nr-input"
+                />
+              </div>
+              <div>
+                <label className="block text-[9.5px] uppercase text-[#171717]/60">Direct Savings %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={draft.direct_discount_pct}
+                  onChange={(e) => setDraft({ ...draft, direct_discount_pct: Number(e.target.value) })}
+                  className="nr-input"
+                />
+              </div>
+              <div>
+                <label className="block text-[9.5px] uppercase text-[#171717]/60">7+ Night Disc. %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={draft.weekly_discount_pct}
+                  onChange={(e) => setDraft({ ...draft, weekly_discount_pct: Number(e.target.value) })}
+                  className="nr-input"
+                />
+              </div>
+              <div>
+                <label className="block text-[9.5px] uppercase text-[#171717]/60">Free Transfer Nts</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draft.free_transfer_min_nights}
+                  onChange={(e) => setDraft({ ...draft, free_transfer_min_nights: Number(e.target.value) })}
+                  className="nr-input"
+                />
+              </div>
+            </div>
           </div>
-          <div>
-            <label className="block text-[9.5px] uppercase text-[#171717]/60">Cleaning Fee ($)</label>
-            <input
-              type="number"
-              min={0}
-              value={draft.cleaning_fee_usd}
-              onChange={(e) => setDraft({ ...draft, cleaning_fee_usd: Number(e.target.value) })}
-              className="nr-input"
-            />
-          </div>
-          <div>
-            <label className="block text-[9.5px] uppercase text-[#171717]/60">Min Nights</label>
-            <input
-              type="number"
-              min={1}
-              value={draft.min_nights}
-              onChange={(e) => setDraft({ ...draft, min_nights: Number(e.target.value) })}
-              className="nr-input"
-            />
-          </div>
-          <div>
-            <label className="block text-[9.5px] uppercase text-[#171717]/60">Direct Savings %</label>
-            <input
-              type="number"
-              min={0}
-              max={50}
-              value={draft.direct_discount_pct}
-              onChange={(e) => setDraft({ ...draft, direct_discount_pct: Number(e.target.value) })}
-              className="nr-input"
-            />
-          </div>
-          <div>
-            <label className="block text-[9.5px] uppercase text-[#171717]/60">7+ Night Disc. %</label>
-            <input
-              type="number"
-              min={0}
-              max={50}
-              value={draft.weekly_discount_pct}
-              onChange={(e) => setDraft({ ...draft, weekly_discount_pct: Number(e.target.value) })}
-              className="nr-input"
-            />
-          </div>
-          <div>
-            <label className="block text-[9.5px] uppercase text-[#171717]/60">Free Transfer Nts</label>
-            <input
-              type="number"
-              min={0}
-              value={draft.free_transfer_min_nights}
-              onChange={(e) => setDraft({ ...draft, free_transfer_min_nights: Number(e.target.value) })}
-              className="nr-input"
-            />
-          </div>
-        </div>
-      </div>
+        )
+      })()}
 
       {/* Seasonal Rates */}
       <div className="border border-[#171717] p-5 space-y-3">

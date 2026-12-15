@@ -13,6 +13,18 @@ import {
   canManageUsers,
   getRoleMeta,
 } from "@/lib/auth/roles"
+import {
+  formatActivePrice,
+  formatTzs,
+  formatUsd,
+  getBestAutomaticOffer,
+  resolveTzsAmount,
+  sanitizeExchangeRate,
+  tzsToUsd,
+  usdToTzs,
+  type PriceDisplayMode,
+  type PromotionItem,
+} from "@/lib/pricing/currency"
 
 type NotifyFn = (msg: string, tone?: "ok" | "err") => void
 
@@ -206,14 +218,58 @@ export function DashboardOverviewPanel({
 
         <div className="border border-[#171717] p-4 space-y-1">
           <span className="text-[9.5px] uppercase tracking-[0.08em] text-[#171717]/55 block">
-            Live Base Rate
+            Live Base Rate ({(data.property.price_display_mode === "tzs" ? "TZS" : "USD")})
           </span>
-          <p className="font-display text-[26px] leading-none">
-            ${data.property.nightly_rate_usd}
-          </p>
-          <span className="text-[10px] text-[#171717]/60 block">
-            ★ {Number(data.property.rating).toFixed(2)} ({data.property.review_count})
-          </span>
+          {(() => {
+            const mode: PriceDisplayMode = data.property.price_display_mode === "tzs" ? "tzs" : "usd"
+            const rate = sanitizeExchangeRate(data.property.usd_to_tzs_rate)
+            const auto = data.property.auto_convert_currency !== false
+            const usd = Number(data.property.nightly_rate_usd)
+            const tzs = resolveTzsAmount(usd, data.property.nightly_rate_tzs, rate, auto)
+            const promoItems: PromotionItem[] = (data.promotions || []).map((p) => ({
+              id: p.id,
+              kind: p.kind,
+              title: p.title,
+              code: p.code,
+              badgeText: p.badge_text,
+              discountType: p.discount_type,
+              discountValue: Number(p.discount_value),
+              minNights: Number(p.min_nights || 1),
+              startDate: p.start_date,
+              endDate: p.end_date,
+              maxUses: p.max_uses,
+              usesCount: Number(p.uses_count || 0),
+              isActive: p.is_active,
+            }))
+            const offer = getBestAutomaticOffer(promoItems, usd, tzs, rate, { forDisplayBanner: true })
+            if (offer) {
+              return (
+                <>
+                  <div className="flex flex-wrap items-baseline gap-1.5">
+                    <span className="text-[12px] text-[#171717]/45 line-through">
+                      {formatActivePrice(usd, tzs, mode, { compactTzs: true })}
+                    </span>
+                    <p className="font-display text-[22px] sm:text-[24px] leading-none">
+                      {formatActivePrice(offer.finalUsd, offer.finalTzs, mode, { compactTzs: true })}
+                    </p>
+                  </div>
+                  <span className="text-[9.5px] text-[#4C9A4A] block uppercase">
+                    {offer.badge} active · ★ {Number(data.property.rating).toFixed(2)}
+                  </span>
+                </>
+              )
+            }
+            return (
+              <>
+                <p className="font-display text-[24px] leading-none">
+                  {formatActivePrice(usd, tzs, mode, { compactTzs: true })}
+                </p>
+                <span className="text-[10px] text-[#171717]/60 block">
+                  ★ {Number(data.property.rating).toFixed(2)} ({data.property.review_count})
+                </span>
+              </>
+            )
+          })()}
         </div>
       </div>
 
@@ -936,6 +992,12 @@ export function InquiriesPanel({
                 <p className="text-[#4C9A4A] font-bold">
                   Est. Direct Total: ${inq.estimated_total_usd || "—"} USD
                 </p>
+                {(inq.promo_code || inq.promo_title || (inq.discount_usd && inq.discount_usd > 0)) && (
+                  <p className="text-[9.5px] uppercase text-[#4C9A4A] mt-0.5">
+                    {inq.promo_code ? `Code ${inq.promo_code}` : inq.promo_title || "Offer"}
+                    {inq.discount_usd ? ` (−$${inq.discount_usd})` : ""}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1033,16 +1095,37 @@ export function CalendarPanel({
     reason: "owner" as "owner" | "maintenance" | "airbnb_sync",
     label: "Owner Stay",
   })
+  const initialRate = sanitizeExchangeRate(data.property.usd_to_tzs_rate)
+  const initialAuto = data.property.auto_convert_currency !== false
+  const initialMode: PriceDisplayMode =
+    data.property.price_display_mode === "tzs" ? "tzs" : "usd"
+
   const [rateForm, setRateForm] = useState({
     start_date: addDaysIso(55),
     end_date: addDaysIso(62),
     nightly_rate_usd: 295,
+    nightly_rate_tzs: usdToTzs(295, initialRate),
     label: "Holiday Peak Rate",
   })
   const [icalUrl, setIcalUrl] = useState(data.property.ical_import_url || "")
   const [pricingForm, setPricingForm] = useState({
+    price_display_mode: initialMode,
+    usd_to_tzs_rate: initialRate,
+    auto_convert_currency: initialAuto,
     nightly_rate_usd: data.property.nightly_rate_usd,
+    nightly_rate_tzs: resolveTzsAmount(
+      data.property.nightly_rate_usd,
+      data.property.nightly_rate_tzs,
+      initialRate,
+      initialAuto
+    ),
     cleaning_fee_usd: data.property.cleaning_fee_usd,
+    cleaning_fee_tzs: resolveTzsAmount(
+      data.property.cleaning_fee_usd,
+      data.property.cleaning_fee_tzs,
+      initialRate,
+      initialAuto
+    ),
     min_nights: data.property.min_nights,
     direct_discount_pct: data.property.direct_discount_pct,
     weekly_discount_pct: data.property.weekly_discount_pct,
@@ -1050,33 +1133,100 @@ export function CalendarPanel({
   const [savingPrice, setSavingPrice] = useState(false)
 
   useEffect(() => {
+    const r = sanitizeExchangeRate(data.property.usd_to_tzs_rate)
+    const auto = data.property.auto_convert_currency !== false
+    const mode: PriceDisplayMode =
+      data.property.price_display_mode === "tzs" ? "tzs" : "usd"
     setPricingForm({
+      price_display_mode: mode,
+      usd_to_tzs_rate: r,
+      auto_convert_currency: auto,
       nightly_rate_usd: data.property.nightly_rate_usd,
+      nightly_rate_tzs: resolveTzsAmount(
+        data.property.nightly_rate_usd,
+        data.property.nightly_rate_tzs,
+        r,
+        auto
+      ),
       cleaning_fee_usd: data.property.cleaning_fee_usd,
+      cleaning_fee_tzs: resolveTzsAmount(
+        data.property.cleaning_fee_usd,
+        data.property.cleaning_fee_tzs,
+        r,
+        auto
+      ),
       min_nights: data.property.min_nights,
       direct_discount_pct: data.property.direct_discount_pct,
       weekly_discount_pct: data.property.weekly_discount_pct,
     })
   }, [
+    data.property.price_display_mode,
+    data.property.usd_to_tzs_rate,
+    data.property.auto_convert_currency,
     data.property.nightly_rate_usd,
+    data.property.nightly_rate_tzs,
     data.property.cleaning_fee_usd,
+    data.property.cleaning_fee_tzs,
     data.property.min_nights,
     data.property.direct_discount_pct,
     data.property.weekly_discount_pct,
+  ])
+
+  const activeOfferPreview = useMemo(() => {
+    const promoItems: PromotionItem[] = (data.promotions || []).map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      title: p.title,
+      code: p.code,
+      badgeText: p.badge_text,
+      discountType: p.discount_type,
+      discountValue: Number(p.discount_value),
+      minNights: Number(p.min_nights || 1),
+      startDate: p.start_date,
+      endDate: p.end_date,
+      maxUses: p.max_uses,
+      usesCount: Number(p.uses_count || 0),
+      isActive: p.is_active,
+    }))
+    return getBestAutomaticOffer(
+      promoItems,
+      Number(pricingForm.nightly_rate_usd),
+      Number(pricingForm.nightly_rate_tzs),
+      sanitizeExchangeRate(pricingForm.usd_to_tzs_rate),
+      { forDisplayBanner: true }
+    )
+  }, [
+    data.promotions,
+    pricingForm.nightly_rate_usd,
+    pricingForm.nightly_rate_tzs,
+    pricingForm.usd_to_tzs_rate,
   ])
 
   const saveBasePricing = async (e: React.FormEvent) => {
     e.preventDefault()
     setSavingPrice(true)
     try {
+      const safeRate = sanitizeExchangeRate(pricingForm.usd_to_tzs_rate)
+      const finalNightlyTzs = pricingForm.auto_convert_currency
+        ? usdToTzs(pricingForm.nightly_rate_usd, safeRate)
+        : Math.round(Number(pricingForm.nightly_rate_tzs))
+      const finalCleaningTzs = pricingForm.auto_convert_currency
+        ? usdToTzs(pricingForm.cleaning_fee_usd, safeRate)
+        : Math.round(Number(pricingForm.cleaning_fee_tzs))
+
       const res = await fetch("/api/admin/property", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: data.property.id,
           patch: {
+            price_display_mode: pricingForm.price_display_mode,
+            usd_to_tzs_rate: safeRate,
+            auto_convert_currency: pricingForm.auto_convert_currency,
             nightly_rate_usd: Number(pricingForm.nightly_rate_usd),
+            nightly_rate_tzs: finalNightlyTzs,
             cleaning_fee_usd: Number(pricingForm.cleaning_fee_usd),
+            cleaning_fee_tzs: finalCleaningTzs,
             min_nights: Number(pricingForm.min_nights),
             direct_discount_pct: Number(pricingForm.direct_discount_pct),
             weekly_discount_pct: Number(pricingForm.weekly_discount_pct),
@@ -1087,7 +1237,9 @@ export function CalendarPanel({
       if (!res.ok || !json.ok) {
         notify(json.error || "We couldn't update your pricing right now. Please try again.", "err")
       } else {
-        notify("Base nightly rate & fees saved and updated on your live website.")
+        notify(
+          `Pricing saved! Live website displays ${pricingForm.price_display_mode.toUpperCase()}.`
+        )
         await onReload()
       }
     } finally {
@@ -1189,7 +1341,7 @@ export function CalendarPanel({
 
   return (
     <div className="space-y-6 font-mono">
-      {/* Base Nightly Rate & Fees Quick Editor */}
+      {/* Base Nightly Rate, Currency Switch & Conversion Controls */}
       <form
         onSubmit={saveBasePricing}
         className="border border-[#171717] p-4 sm:p-5 bg-[#E5E6DF] space-y-4"
@@ -1197,21 +1349,116 @@ export function CalendarPanel({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#171717]/20 pb-3">
           <div>
             <p className="text-[9px] sm:text-[9.5px] uppercase tracking-[0.08em] text-[#171717]/55">
-              DEFAULT LISTING PRICING
+              DEFAULT LISTING PRICING &amp; CURRENCY
             </p>
             <h3 className="nr-h2 text-[17px] sm:text-[18px]">BASE NIGHTLY RATE &amp; FEES</h3>
           </div>
-          <button
-            type="submit"
-            disabled={savingPrice}
-            className="nr-pill nr-pill-dark !py-2 !px-4 !text-[10px] cursor-pointer disabled:opacity-45"
-          >
-            <span className="nr-pill-dot" />
-            <span>{savingPrice ? "SAVING..." : "SAVE BASE PRICING"}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Simple Live Currency Switch */}
+            <div
+              role="group"
+              aria-label="Website display currency"
+              className="inline-flex border border-[#171717] bg-[#ECEDE7] text-[10px] uppercase"
+            >
+              <button
+                type="button"
+                onClick={() => setPricingForm({ ...pricingForm, price_display_mode: "usd" })}
+                className={`px-3 py-1.5 cursor-pointer transition-colors ${
+                  pricingForm.price_display_mode === "usd"
+                    ? "bg-[#171717] text-[#ECEDE7] font-bold"
+                    : "text-[#171717]/70 hover:text-[#171717]"
+                }`}
+              >
+                Show USD ($)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingForm({ ...pricingForm, price_display_mode: "tzs" })}
+                className={`px-3 py-1.5 border-l border-[#171717] cursor-pointer transition-colors ${
+                  pricingForm.price_display_mode === "tzs"
+                    ? "bg-[#171717] text-[#ECEDE7] font-bold"
+                    : "text-[#171717]/70 hover:text-[#171717]"
+                }`}
+              >
+                Show TZS (TSh)
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingPrice}
+              className="nr-pill nr-pill-dark !py-2 !px-4 !text-[10px] cursor-pointer disabled:opacity-45"
+            >
+              <span className="nr-pill-dot" />
+              <span>{savingPrice ? "SAVING..." : "SAVE BASE PRICING"}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-[11px]">
+        {/* Auto-Convert vs Custom Input per Currency + Exchange Rate */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#ECEDE7] border border-[#171717]/25 px-3 py-2.5 text-[10.5px]">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={pricingForm.auto_convert_currency}
+                onChange={(e) => {
+                  const auto = e.target.checked
+                  const r = sanitizeExchangeRate(pricingForm.usd_to_tzs_rate)
+                  setPricingForm({
+                    ...pricingForm,
+                    auto_convert_currency: auto,
+                    ...(auto
+                      ? {
+                          nightly_rate_tzs: usdToTzs(pricingForm.nightly_rate_usd, r),
+                          cleaning_fee_tzs: usdToTzs(pricingForm.cleaning_fee_usd, r),
+                        }
+                      : {}),
+                  })
+                }}
+                className="accent-[#171717]"
+              />
+              <span className="font-bold">
+                Auto-Convert USD ↔ TZS
+              </span>
+            </label>
+            <span className="text-[9.5px] uppercase px-2 py-0.5 border border-[#171717]/30">
+              {pricingForm.auto_convert_currency
+                ? "Auto Sync On"
+                : "Custom Per Currency"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-[9.5px] uppercase text-[#171717]/60">
+              1 USD =
+            </span>
+            <input
+              type="number"
+              min={100}
+              step={10}
+              aria-label="USD to TZS exchange rate"
+              value={pricingForm.usd_to_tzs_rate}
+              onChange={(e) => {
+                const nextRate = Number(e.target.value)
+                setPricingForm((prev) => ({
+                  ...prev,
+                  usd_to_tzs_rate: nextRate,
+                  ...(prev.auto_convert_currency && nextRate > 0
+                    ? {
+                        nightly_rate_tzs: usdToTzs(prev.nightly_rate_usd, nextRate),
+                        cleaning_fee_tzs: usdToTzs(prev.cleaning_fee_usd, nextRate),
+                      }
+                    : {}),
+                }))
+              }}
+              className="w-24 border-b border-[#171717] bg-transparent px-1 py-0.5 text-[11px] font-bold text-center focus:outline-none"
+            />
+            <span className="text-[9.5px] uppercase text-[#171717]/60">TZS</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
           <div>
             <label className="block text-[9.5px] uppercase text-[#171717]/60">
               Base Nightly ($ USD)
@@ -1221,9 +1468,41 @@ export function CalendarPanel({
               min={1}
               required
               value={pricingForm.nightly_rate_usd}
-              onChange={(e) =>
-                setPricingForm({ ...pricingForm, nightly_rate_usd: Number(e.target.value) })
-              }
+              onChange={(e) => {
+                const usd = Number(e.target.value)
+                const r = sanitizeExchangeRate(pricingForm.usd_to_tzs_rate)
+                setPricingForm({
+                  ...pricingForm,
+                  nightly_rate_usd: usd,
+                  ...(pricingForm.auto_convert_currency
+                    ? { nightly_rate_tzs: usdToTzs(usd, r) }
+                    : {}),
+                })
+              }}
+              className="nr-input font-bold"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">
+              Base Nightly (TSh TZS) {pricingForm.auto_convert_currency ? "· Auto" : "· Custom"}
+            </label>
+            <input
+              type="number"
+              min={1000}
+              step={1000}
+              required
+              value={pricingForm.nightly_rate_tzs}
+              onChange={(e) => {
+                const tzs = Number(e.target.value)
+                const r = sanitizeExchangeRate(pricingForm.usd_to_tzs_rate)
+                setPricingForm({
+                  ...pricingForm,
+                  nightly_rate_tzs: tzs,
+                  ...(pricingForm.auto_convert_currency
+                    ? { nightly_rate_usd: tzsToUsd(tzs, r) }
+                    : {}),
+                })
+              }}
               className="nr-input font-bold"
             />
           </div>
@@ -1236,12 +1515,47 @@ export function CalendarPanel({
               min={0}
               required
               value={pricingForm.cleaning_fee_usd}
-              onChange={(e) =>
-                setPricingForm({ ...pricingForm, cleaning_fee_usd: Number(e.target.value) })
-              }
+              onChange={(e) => {
+                const usd = Number(e.target.value)
+                const r = sanitizeExchangeRate(pricingForm.usd_to_tzs_rate)
+                setPricingForm({
+                  ...pricingForm,
+                  cleaning_fee_usd: usd,
+                  ...(pricingForm.auto_convert_currency
+                    ? { cleaning_fee_tzs: usdToTzs(usd, r) }
+                    : {}),
+                })
+              }}
               className="nr-input"
             />
           </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">
+              Cleaning Fee (TSh TZS) {pricingForm.auto_convert_currency ? "· Auto" : "· Custom"}
+            </label>
+            <input
+              type="number"
+              min={0}
+              step={500}
+              required
+              value={pricingForm.cleaning_fee_tzs}
+              onChange={(e) => {
+                const tzs = Number(e.target.value)
+                const r = sanitizeExchangeRate(pricingForm.usd_to_tzs_rate)
+                setPricingForm({
+                  ...pricingForm,
+                  cleaning_fee_tzs: tzs,
+                  ...(pricingForm.auto_convert_currency
+                    ? { cleaning_fee_usd: tzsToUsd(tzs, r) }
+                    : {}),
+                })
+              }}
+              className="nr-input"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3 text-[11px]">
           <div>
             <label className="block text-[9.5px] uppercase text-[#171717]/60">
               Min Nights
@@ -1273,7 +1587,7 @@ export function CalendarPanel({
               className="nr-input"
             />
           </div>
-          <div className="col-span-2 sm:col-span-1">
+          <div>
             <label className="block text-[9.5px] uppercase text-[#171717]/60">
               7+ Night Disc. (%)
             </label>
@@ -1289,6 +1603,42 @@ export function CalendarPanel({
               className="nr-input"
             />
           </div>
+        </div>
+
+        {/* Live Website Preview Strip */}
+        <div className="border-t border-[#171717]/20 pt-3 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+          <span className="text-[#171717]/60 uppercase text-[9.5px]">
+            Live Site Preview ({pricingForm.price_display_mode.toUpperCase()} only):
+          </span>
+          {activeOfferPreview ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="line-through text-[#171717]/45">
+                {formatActivePrice(
+                  pricingForm.nightly_rate_usd,
+                  pricingForm.nightly_rate_tzs,
+                  pricingForm.price_display_mode
+                )}
+              </span>
+              <strong className="text-[12.5px]">
+                {formatActivePrice(
+                  activeOfferPreview.finalUsd,
+                  activeOfferPreview.finalTzs,
+                  pricingForm.price_display_mode
+                )}/night
+              </strong>
+              <span className="px-1.5 py-0.5 bg-[#4C9A4A] text-[#ECEDE7] text-[9px] uppercase">
+                {activeOfferPreview.badge}
+              </span>
+            </div>
+          ) : (
+            <strong className="text-[12.5px]">
+              {formatActivePrice(
+                pricingForm.nightly_rate_usd,
+                pricingForm.nightly_rate_tzs,
+                pricingForm.price_display_mode
+              )}/night
+            </strong>
+          )}
         </div>
       </form>
 
@@ -1357,7 +1707,22 @@ export function CalendarPanel({
             const override = data.rateOverrides.find(
               (r) => cell.iso! >= r.start_date && cell.iso! < r.end_date
             )
-            const rate = override ? override.nightly_rate_usd : data.property.nightly_rate_usd
+            const rateUsd = override ? override.nightly_rate_usd : data.property.nightly_rate_usd
+            const rateTzs = override
+              ? resolveTzsAmount(
+                  override.nightly_rate_usd,
+                  override.nightly_rate_tzs,
+                  sanitizeExchangeRate(data.property.usd_to_tzs_rate),
+                  data.property.auto_convert_currency !== false
+                )
+              : resolveTzsAmount(
+                  data.property.nightly_rate_usd,
+                  data.property.nightly_rate_tzs,
+                  sanitizeExchangeRate(data.property.usd_to_tzs_rate),
+                  data.property.auto_convert_currency !== false
+                )
+            const activeMode: PriceDisplayMode =
+              data.property.price_display_mode === "tzs" ? "tzs" : "usd"
 
             const cellStyle = block
               ? block.reason === "booked"
@@ -1379,7 +1744,7 @@ export function CalendarPanel({
                   </span>
                 ) : (
                   <span className={`text-[8px] sm:text-[9.5px] truncate ${override ? "text-[#4C9A4A] font-bold" : "opacity-65"}`}>
-                    ${rate}
+                    {formatActivePrice(rateUsd, rateTzs, activeMode, { compactTzs: true })}
                   </span>
                 )}
               </div>
@@ -1506,11 +1871,45 @@ export function CalendarPanel({
                 min={1}
                 required
                 value={rateForm.nightly_rate_usd}
-                onChange={(e) => setRateForm({ ...rateForm, nightly_rate_usd: Number(e.target.value) })}
+                onChange={(e) => {
+                  const usd = Number(e.target.value)
+                  const r = sanitizeExchangeRate(pricingForm.usd_to_tzs_rate)
+                  setRateForm({
+                    ...rateForm,
+                    nightly_rate_usd: usd,
+                    ...(pricingForm.auto_convert_currency
+                      ? { nightly_rate_tzs: usdToTzs(usd, r) }
+                      : {}),
+                  })
+                }}
                 className="nr-input"
               />
             </div>
             <div>
+              <label className="block text-[9.5px] uppercase text-[#171717]/55">
+                Nightly Rate (TZS) {pricingForm.auto_convert_currency ? "· Auto" : "· Custom"}
+              </label>
+              <input
+                type="number"
+                min={1000}
+                step={1000}
+                required
+                value={rateForm.nightly_rate_tzs}
+                onChange={(e) => {
+                  const tzs = Number(e.target.value)
+                  const r = sanitizeExchangeRate(pricingForm.usd_to_tzs_rate)
+                  setRateForm({
+                    ...rateForm,
+                    nightly_rate_tzs: tzs,
+                    ...(pricingForm.auto_convert_currency
+                      ? { nightly_rate_usd: tzsToUsd(tzs, r) }
+                      : {}),
+                  })
+                }}
+                className="nr-input"
+              />
+            </div>
+            <div className="col-span-2">
               <label className="block text-[9.5px] uppercase text-[#171717]/55">Label</label>
               <input
                 required
@@ -1529,24 +1928,36 @@ export function CalendarPanel({
 
           <div className="border-t border-[#171717]/20 pt-3 space-y-2">
             <span className="text-[9.5px] uppercase text-[#171717]/55 block">Active Overrides</span>
-            {data.rateOverrides.map((ro) => (
-              <div key={ro.id} className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-[#171717]/10">
-                <div>
-                  <span className="font-bold text-[#4C9A4A]">${ro.nightly_rate_usd}/nt</span> ·{" "}
-                  <span>
-                    {ro.start_date} → {ro.end_date}
-                  </span>{" "}
-                  <span className="text-[#171717]/60">({ro.label})</span>
+            {data.rateOverrides.map((ro) => {
+              const r = sanitizeExchangeRate(data.property.usd_to_tzs_rate)
+              const tzs = resolveTzsAmount(
+                ro.nightly_rate_usd,
+                ro.nightly_rate_tzs,
+                r,
+                data.property.auto_convert_currency !== false
+              )
+              return (
+                <div key={ro.id} className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-[#171717]/10">
+                  <div>
+                    <span className="font-bold text-[#4C9A4A]">
+                      {formatUsd(ro.nightly_rate_usd)} / {formatTzs(tzs)}
+                    </span>{" "}
+                    ·{" "}
+                    <span>
+                      {ro.start_date} → {ro.end_date}
+                    </span>{" "}
+                    <span className="text-[#171717]/60">({ro.label})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeItem(ro.id, "rate_override")}
+                    className="text-[9.5px] uppercase text-[#D93829] hover:underline cursor-pointer"
+                  >
+                    Remove
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => removeItem(ro.id, "rate_override")}
-                  className="text-[9.5px] uppercase text-[#D93829] hover:underline cursor-pointer"
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       </div>

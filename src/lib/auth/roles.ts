@@ -90,6 +90,7 @@ export type AdminSectionId =
   | "bookings"
   | "inquiries"
   | "calendar"
+  | "promotions"
   | "reviews"
   | "cms-identity"
   | "cms-story"
@@ -111,6 +112,7 @@ export function canAccessSection(role: AdminRole, section: AdminSectionId): bool
     case "bookings":
     case "inquiries":
     case "calendar":
+    case "promotions":
       return canManageOperations(role)
     case "reviews":
       return canManageReviews(role)

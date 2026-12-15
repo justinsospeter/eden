@@ -67,12 +67,19 @@ export async function GET() {
     .eq("property_id", property.id)
     .order("start_date", { ascending: true })
 
+  let promotionsQuery = supabase
+    .from("promotions")
+    .select("*")
+    .eq("property_id", property.id)
+    .order("created_at", { ascending: false })
+
   if (liveOnly) {
     reviewsQuery = reviewsQuery.eq("is_demo", false)
     bookingsQuery = bookingsQuery.eq("is_demo", false)
     inquiriesQuery = inquiriesQuery.eq("is_demo", false)
     blockedQuery = blockedQuery.eq("is_demo", false)
     rateOverridesQuery = rateOverridesQuery.eq("is_demo", false)
+    promotionsQuery = promotionsQuery.eq("is_demo", false)
   }
 
   const [
@@ -83,6 +90,7 @@ export async function GET() {
     { data: inquiries },
     { data: blockedDates },
     { data: rateOverrides },
+    { data: promotions },
     { data: adminUsers },
   ] = await Promise.all([
     supabase
@@ -100,6 +108,7 @@ export async function GET() {
     includeOps ? inquiriesQuery : Promise.resolve({ data: [] }),
     blockedQuery,
     rateOverridesQuery,
+    promotionsQuery,
     includeTeam
       ? supabase.from("admin_users").select("*").order("created_at", { ascending: true })
       : Promise.resolve({ data: [] }),
@@ -119,6 +128,7 @@ export async function GET() {
     inquiries: inquiries || [],
     blockedDates: blockedDates || [],
     rateOverrides: rateOverrides || [],
+    promotions: promotions || [],
     adminUsers: adminUsers || [],
   })
 }
