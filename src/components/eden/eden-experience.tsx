@@ -154,6 +154,11 @@ export function EdenExperience({ property }: { property: EdenProperty }) {
     }
   }
 
+  const activeGalleryFilters = useMemo(() => {
+    const present = new Set(property.gallery.map((g) => g.category))
+    return GALLERY_FILTERS.filter((c) => c === "All" || present.has(c))
+  }, [property.gallery])
+
   const filteredGallery = useMemo(() => {
     if (galleryFilter === "All") return property.gallery
     return property.gallery.filter((g) => g.category === galleryFilter)
@@ -766,7 +771,7 @@ export function EdenExperience({ property }: { property: EdenProperty }) {
                     PHOTOGRAPH ARCHIVE ({filteredGallery.length})
                   </h2>
                   <div className="flex flex-wrap items-center gap-x-3.5 sm:gap-x-5 gap-y-1.5 text-[10.5px] sm:text-[11px]">
-                    {GALLERY_FILTERS.map((cat) => {
+                    {activeGalleryFilters.map((cat) => {
                       const active = galleryFilter === cat
                       return (
                         <button
