@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useMemo, useState } from "react"
+import React, { useEffect, useMemo, useState } from "react"
 import type {
   AdminPayload,
   BookingRow,
@@ -1040,6 +1040,60 @@ export function CalendarPanel({
     label: "Holiday Peak Rate",
   })
   const [icalUrl, setIcalUrl] = useState(data.property.ical_import_url || "")
+  const [pricingForm, setPricingForm] = useState({
+    nightly_rate_usd: data.property.nightly_rate_usd,
+    cleaning_fee_usd: data.property.cleaning_fee_usd,
+    min_nights: data.property.min_nights,
+    direct_discount_pct: data.property.direct_discount_pct,
+    weekly_discount_pct: data.property.weekly_discount_pct,
+  })
+  const [savingPrice, setSavingPrice] = useState(false)
+
+  useEffect(() => {
+    setPricingForm({
+      nightly_rate_usd: data.property.nightly_rate_usd,
+      cleaning_fee_usd: data.property.cleaning_fee_usd,
+      min_nights: data.property.min_nights,
+      direct_discount_pct: data.property.direct_discount_pct,
+      weekly_discount_pct: data.property.weekly_discount_pct,
+    })
+  }, [
+    data.property.nightly_rate_usd,
+    data.property.cleaning_fee_usd,
+    data.property.min_nights,
+    data.property.direct_discount_pct,
+    data.property.weekly_discount_pct,
+  ])
+
+  const saveBasePricing = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSavingPrice(true)
+    try {
+      const res = await fetch("/api/admin/property", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: data.property.id,
+          patch: {
+            nightly_rate_usd: Number(pricingForm.nightly_rate_usd),
+            cleaning_fee_usd: Number(pricingForm.cleaning_fee_usd),
+            min_nights: Number(pricingForm.min_nights),
+            direct_discount_pct: Number(pricingForm.direct_discount_pct),
+            weekly_discount_pct: Number(pricingForm.weekly_discount_pct),
+          },
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.ok) {
+        notify(json.error || "We couldn't update your pricing right now. Please try again.", "err")
+      } else {
+        notify("Base nightly rate & fees saved and updated on your live website.")
+        await onReload()
+      }
+    } finally {
+      setSavingPrice(false)
+    }
+  }
 
   const viewDate = useMemo(() => {
     const d = new Date()
@@ -1135,6 +1189,109 @@ export function CalendarPanel({
 
   return (
     <div className="space-y-6 font-mono">
+      {/* Base Nightly Rate & Fees Quick Editor */}
+      <form
+        onSubmit={saveBasePricing}
+        className="border border-[#171717] p-4 sm:p-5 bg-[#E5E6DF] space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#171717]/20 pb-3">
+          <div>
+            <p className="text-[9px] sm:text-[9.5px] uppercase tracking-[0.08em] text-[#171717]/55">
+              DEFAULT LISTING PRICING
+            </p>
+            <h3 className="nr-h2 text-[17px] sm:text-[18px]">BASE NIGHTLY RATE &amp; FEES</h3>
+          </div>
+          <button
+            type="submit"
+            disabled={savingPrice}
+            className="nr-pill nr-pill-dark !py-2 !px-4 !text-[10px] cursor-pointer disabled:opacity-45"
+          >
+            <span className="nr-pill-dot" />
+            <span>{savingPrice ? "SAVING..." : "SAVE BASE PRICING"}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-[11px]">
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">
+              Base Nightly ($ USD)
+            </label>
+            <input
+              type="number"
+              min={1}
+              required
+              value={pricingForm.nightly_rate_usd}
+              onChange={(e) =>
+                setPricingForm({ ...pricingForm, nightly_rate_usd: Number(e.target.value) })
+              }
+              className="nr-input font-bold"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">
+              Cleaning Fee ($ USD)
+            </label>
+            <input
+              type="number"
+              min={0}
+              required
+              value={pricingForm.cleaning_fee_usd}
+              onChange={(e) =>
+                setPricingForm({ ...pricingForm, cleaning_fee_usd: Number(e.target.value) })
+              }
+              className="nr-input"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">
+              Min Nights
+            </label>
+            <input
+              type="number"
+              min={1}
+              required
+              value={pricingForm.min_nights}
+              onChange={(e) =>
+                setPricingForm({ ...pricingForm, min_nights: Number(e.target.value) })
+              }
+              className="nr-input"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">
+              Direct Savings (%)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              required
+              value={pricingForm.direct_discount_pct}
+              onChange={(e) =>
+                setPricingForm({ ...pricingForm, direct_discount_pct: Number(e.target.value) })
+              }
+              className="nr-input"
+            />
+          </div>
+          <div className="col-span-2 sm:col-span-1">
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">
+              7+ Night Disc. (%)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              required
+              value={pricingForm.weekly_discount_pct}
+              onChange={(e) =>
+                setPricingForm({ ...pricingForm, weekly_discount_pct: Number(e.target.value) })
+              }
+              className="nr-input"
+            />
+          </div>
+        </div>
+      </form>
+
       {/* Interactive Visual Month Grid */}
       <div className="border border-[#171717] p-3 sm:p-5 space-y-3 sm:space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">

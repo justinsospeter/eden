@@ -1563,6 +1563,12 @@ export function CmsStudio({
             onClick={() =>
               savePropertyPatch(
                 {
+                  nightly_rate_usd: Number(draft.nightly_rate_usd),
+                  cleaning_fee_usd: Number(draft.cleaning_fee_usd),
+                  min_nights: Number(draft.min_nights),
+                  direct_discount_pct: Number(draft.direct_discount_pct),
+                  weekly_discount_pct: Number(draft.weekly_discount_pct),
+                  free_transfer_min_nights: Number(draft.free_transfer_min_nights),
                   seasonal_rates: draft.seasonal_rates,
                   house_rules: draft.house_rules,
                   faqs: draft.faqs,
@@ -1575,6 +1581,75 @@ export function CmsStudio({
             <span className="nr-pill-dot" />
             <span>{saving ? "PUBLISHING..." : "SAVE & PUBLISH"}</span>
           </button>
+        </div>
+      </div>
+
+      {/* Base Pricing & Fees */}
+      <div className="border border-[#171717] p-4 sm:p-5 bg-[#E5E6DF] space-y-3">
+        <h3 className="nr-h2 text-[15px]">BASE NIGHTLY RATE &amp; DIRECT BOOKING FEES</h3>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-[11px]">
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">Base Nightly ($)</label>
+            <input
+              type="number"
+              min={1}
+              value={draft.nightly_rate_usd}
+              onChange={(e) => setDraft({ ...draft, nightly_rate_usd: Number(e.target.value) })}
+              className="nr-input font-bold"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">Cleaning Fee ($)</label>
+            <input
+              type="number"
+              min={0}
+              value={draft.cleaning_fee_usd}
+              onChange={(e) => setDraft({ ...draft, cleaning_fee_usd: Number(e.target.value) })}
+              className="nr-input"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">Min Nights</label>
+            <input
+              type="number"
+              min={1}
+              value={draft.min_nights}
+              onChange={(e) => setDraft({ ...draft, min_nights: Number(e.target.value) })}
+              className="nr-input"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">Direct Savings %</label>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              value={draft.direct_discount_pct}
+              onChange={(e) => setDraft({ ...draft, direct_discount_pct: Number(e.target.value) })}
+              className="nr-input"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">7+ Night Disc. %</label>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              value={draft.weekly_discount_pct}
+              onChange={(e) => setDraft({ ...draft, weekly_discount_pct: Number(e.target.value) })}
+              className="nr-input"
+            />
+          </div>
+          <div>
+            <label className="block text-[9.5px] uppercase text-[#171717]/60">Free Transfer Nts</label>
+            <input
+              type="number"
+              min={0}
+              value={draft.free_transfer_min_nights}
+              onChange={(e) => setDraft({ ...draft, free_transfer_min_nights: Number(e.target.value) })}
+              className="nr-input"
+            />
+          </div>
         </div>
       </div>
 
@@ -1597,6 +1672,14 @@ export function CmsStudio({
           >
             + Add Season
           </button>
+        </div>
+        <div className="hidden sm:grid sm:grid-cols-12 gap-2 text-[9px] uppercase tracking-[0.08em] text-[#171717]/55 border-b border-[#171717]/20 pb-1.5">
+          <span className="col-span-3">Season Name</span>
+          <span className="col-span-3">Months</span>
+          <span className="col-span-2">Direct ($/nt)</span>
+          <span className="col-span-2">Airbnb Est. ($/nt)</span>
+          <span className="col-span-1">Min Nts</span>
+          <span className="col-span-1 text-right">Del</span>
         </div>
         {draft.seasonal_rates.map((r, idx) => (
           <div key={idx} className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center text-[11px] border-b border-[#171717]/15 pb-3 sm:border-b-0 sm:pb-0">

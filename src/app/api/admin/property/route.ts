@@ -69,8 +69,18 @@ const ALLOWED_FIELDS = new Set([
   "published_sections",
 ])
 
+const MANAGER_ALLOWED_FIELDS = new Set([
+  "nightly_rate_usd",
+  "cleaning_fee_usd",
+  "direct_discount_pct",
+  "weekly_discount_pct",
+  "free_transfer_min_nights",
+  "min_nights",
+  "ical_import_url",
+])
+
 export async function PATCH(request: Request) {
-  const auth = await requireAdminSession(["owner", "editor"])
+  const auth = await requireAdminSession(["owner", "editor", "manager"])
   if (!auth.ok) {
     return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status })
   }
@@ -87,9 +97,12 @@ export async function PATCH(request: Request) {
       )
     }
 
+    const fieldSet =
+      auth.role === "manager" ? MANAGER_ALLOWED_FIELDS : ALLOWED_FIELDS
+
     const sanitized: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(patch)) {
-      if (ALLOWED_FIELDS.has(k)) {
+      if (fieldSet.has(k)) {
         sanitized[k] = v
       }
     }

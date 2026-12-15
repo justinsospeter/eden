@@ -1,6 +1,11 @@
 import type { Metadata } from "next"
 import { requireAdminSession } from "@/lib/supabase/auth-server"
-import { canManageOperations, canManageUsers } from "@/lib/auth/roles"
+import {
+  canAccessSection,
+  canManageOperations,
+  canManageUsers,
+  type AdminSectionId,
+} from "@/lib/auth/roles"
 import { getAppMode, isLiveMode } from "@/lib/config/app-mode"
 import { AdminLogin } from "@/components/admin/admin-login"
 import { AdminShell } from "@/components/admin/admin-shell"
@@ -13,7 +18,11 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
-export default async function EdenAdminPage() {
+export default async function EdenAdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>
+}) {
   const auth = await requireAdminSession(["owner", "manager", "editor", "viewer"])
 
   if (!auth.ok) {
@@ -23,6 +32,13 @@ export default async function EdenAdminPage() {
       />
     )
   }
+
+  const resolvedParams = await searchParams
+  const requestedTab = resolvedParams?.tab as AdminSectionId | undefined
+  const initialTab: AdminSectionId =
+    requestedTab && canAccessSection(auth.role, requestedTab)
+      ? requestedTab
+      : "overview"
 
   const { supabase, user, role } = auth
   const appMode = getAppMode()
@@ -134,5 +150,5 @@ export default async function EdenAdminPage() {
     adminUsers: adminUsers || [],
   }
 
-  return <AdminShell initialData={initialData} />
+  return <AdminShell initialData={initialData} initialTab={initialTab} />
 }

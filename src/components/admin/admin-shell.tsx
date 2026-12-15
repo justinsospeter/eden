@@ -44,10 +44,16 @@ const CMS_NAV: { id: AdminSectionId; label: string }[] = [
   { id: "cms-rates", label: "Rates, Rules & FAQ" },
 ]
 
-export function AdminShell({ initialData }: { initialData: AdminPayload }) {
+export function AdminShell({
+  initialData,
+  initialTab = "overview",
+}: {
+  initialData: AdminPayload
+  initialTab?: AdminSectionId
+}) {
   const router = useRouter()
   const [data, setData] = useState<AdminPayload>(initialData)
-  const [activeTab, setActiveTab] = useState<AdminSectionId>("overview")
+  const [activeTab, setActiveTab] = useState<AdminSectionId>(initialTab)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null)
@@ -79,7 +85,14 @@ export function AdminShell({ initialData }: { initialData: AdminPayload }) {
       if (canAccessSection(data.role, target)) {
         setActiveTab(target)
         setMobileMenuOpen(false)
-        if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "instant" })
+        if (typeof window !== "undefined") {
+          const nextUrl = target === "overview" ? "/admin" : `/admin?tab=${encodeURIComponent(target)}`
+          window.history.replaceState(null, "", nextUrl)
+          try {
+            sessionStorage.setItem("eden_admin_tab", target)
+          } catch {}
+          window.scrollTo({ top: 0, behavior: "instant" })
+        }
       } else {
         setToast({
           msg: "You don't have permission to open that section.",
@@ -89,6 +102,24 @@ export function AdminShell({ initialData }: { initialData: AdminPayload }) {
     },
     [data.role]
   )
+
+  // Restore last active section if landed on /admin without ?tab= query
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search)
+      const urlTab = params.get("tab") as AdminSectionId | null
+      if (urlTab && canAccessSection(data.role, urlTab)) {
+        setActiveTab(urlTab)
+        sessionStorage.setItem("eden_admin_tab", urlTab)
+        return
+      }
+      const saved = sessionStorage.getItem("eden_admin_tab") as AdminSectionId | null
+      if (saved && saved !== "overview" && canAccessSection(data.role, saved)) {
+        setActiveTab(saved)
+        window.history.replaceState(null, "", `/admin?tab=${encodeURIComponent(saved)}`)
+      }
+    } catch {}
+  }, [data.role])
 
   const notify = useCallback((msg: string, tone: "ok" | "err" = "ok") => {
     setToast({ msg, tone })
@@ -125,6 +156,9 @@ export function AdminShell({ initialData }: { initialData: AdminPayload }) {
   }
 
   const handleSignOut = async () => {
+    try {
+      sessionStorage.removeItem("eden_admin_tab")
+    } catch {}
     const supabase = getSupabaseBrowserClient()
     if (supabase) await supabase.auth.signOut()
     router.refresh()
